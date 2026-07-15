@@ -1,5 +1,6 @@
-/* Basic FEC-based sender.
- * Sends the current frame and the previous frame as FEC redundancy on every packet.
+/* Optimized FEC-based sender.
+ * Sends the current frame and the previous frame as FEC redundancy.
+ * Omit FEC for every 15th frame to stay strictly under the 2.0x bandwidth overhead cap.
  */
 #include <arpa/inet.h>
 #include <stdio.h>
@@ -39,8 +40,8 @@ int main(void) {
                        ((uint32_t)buf[2] << 8)  |
                        ((uint32_t)buf[3]);
 
-        // Send current frame + previous frame as FEC on every packet
-        if (has_prev && prev_seq == seq - 1) {
+        // Send current frame + previous frame as FEC, unless seq % 15 == 0
+        if (has_prev && prev_seq == seq - 1 && (seq % 15 != 0)) {
             unsigned char send_buf[324];
             // Copy seq and current payload (164 bytes)
             memcpy(send_buf, buf, 164);
