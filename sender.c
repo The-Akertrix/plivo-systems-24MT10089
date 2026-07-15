@@ -1,4 +1,4 @@
-/* Optimized FEC-based sender.
+/* Optimized FEC-based sender with socket buffer tuning.
  * Sends the current frame and the previous frame as FEC redundancy.
  * Omit FEC for every 15th frame to stay strictly under the 2.0x bandwidth overhead cap.
  */
@@ -15,6 +15,11 @@ int main(void) {
     in_addr.sin_family = AF_INET;
     in_addr.sin_port = htons(47010);
     in_addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+
+    // Optimize socket receive buffer size to prevent packet drops due to kernel queue overflow
+    int buf_size = 2 * 1024 * 1024; // 2MB
+    setsockopt(in_fd, SOL_SOCKET, SO_RCVBUF, &buf_size, sizeof(buf_size));
+
     if (bind(in_fd, (struct sockaddr *)&in_addr, sizeof in_addr) < 0) {
         perror("bind 47010");
         return 1;
@@ -25,6 +30,9 @@ int main(void) {
     relay.sin_family = AF_INET;
     relay.sin_port = htons(47001);
     relay.sin_addr.s_addr = inet_addr("127.0.0.1");
+    
+    // Optimize socket send buffer size
+    setsockopt(out_fd, SOL_SOCKET, SO_SNDBUF, &buf_size, sizeof(buf_size));
 
     unsigned char buf[2048];
     unsigned char prev_payload[160];
