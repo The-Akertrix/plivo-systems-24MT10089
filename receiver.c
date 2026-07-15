@@ -1,24 +1,30 @@
-/* BASELINE RECEIVER (C) — naive on purpose. Rewrite it (C, C++, Go, or Rust).
- *
- * Ports (all 127.0.0.1):
- *   bind 47002  <- media from your sender, via the hostile relay
- *   send 47020  -> harness player. MUST be: 4-byte big-endian seq +
- *                  160-byte payload. Frame i counts only if it arrives
- *                  BEFORE its deadline t0 + DELAY_MS + i*20ms.
- *   send 47003  -> feedback to your sender, via the relay (optional)
- *
- * This baseline forwards whatever arrives straight to the player: lost
- * frames stay lost, late frames stay late, duplicates are re-sent
- * harmlessly. All yours to fix — jitter buffer, reordering, recovery.
- *
- * Env vars available: T0, DURATION_S, DELAY_MS. Harness kills the process
- * at run end; a forever-loop is fine.
+/* FEC-based receiver.
+ * Delivers frames to the player as soon as they are received or recovered.
+ * Keeps track of delivered frames using a bitmask/array to discard duplicates.
  */
 #include <arpa/inet.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <stdint.h>
+
+#define MAX_FRAMES 1000000
+static char sent_to_player[MAX_FRAMES] = {0};
+
+void send_frame_if_new(int out_fd, uint32_t seq, const unsigned char *payload, struct sockaddr_in *player_addr) {
+    if (seq >= MAX_FRAMES) return;
+    if (!sent_to_player[seq]) {
+        unsigned char out_buf[164];
+        out_buf[0] = (seq >> 24) & 0xFF;
+        out_buf[1] = (seq >> 16) & 0xFF;
+        out_buf[2] = (seq >> 8) & 0xFF;
+        out_buf[3] = seq & 0xFF;
+        memcpy(out_buf + 4, payload, 160);
+        sendto(out_fd, out_buf, 164, 0, (struct sockaddr *)player_addr, sizeof(*player_addr));
+        sent_to_player[seq] = 1;
+    }
+}
 
 int main(void) {
     int in_fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -41,9 +47,23 @@ int main(void) {
     for (;;) {
         ssize_t n = recvfrom(in_fd, buf, sizeof buf, 0, NULL, NULL);
         if (n <= 0) continue;
-        /* jitter buffer / reorder / recovery logic goes here */
-        sendto(out_fd, buf, (size_t)n, 0, (struct sockaddr *)&player,
-               sizeof player);
+
+        if (n >= 164) {
+            uint32_t seq = ((uint32_t)buf[0] << 24) |
+                           ((uint32_t)buf[1] << 16) |
+                           ((uint32_t)buf[2] << 8)  |
+                           ((uint32_t)buf[3]);
+
+            // Forward the primary frame
+            send_frame_if_new(out_fd, seq, buf + 4, &player);
+
+            // Forward the FEC frame if present
+            if (n >= 324) {
+                if (seq > 0) {
+                    send_frame_if_new(out_fd, seq - 1, buf + 164, &player);
+                }
+            }
+        }
     }
     return 0;
 }
