@@ -1,0 +1,16 @@
+# Build artifacts
+sender
+receiver
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Logs and stats
+playout_log.json
+relay_stats.json
+playout_log_*.json
+fec_playout_log.json
+nack_playout_log.json
+fec_relay_stats.json
+nack_relay_stats.json
